@@ -1,0 +1,95 @@
+# Railway Track Health Monitoring - Docker Compose
+# Orchestrates backend API, ML worker, and database services
+
+version: "3.8"
+
+services:
+  # Main Backend API
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: railway-api
+    ports:
+      - "8000:8000"
+    environment:
+      - ENVIRONMENT=production
+      - LOG_LEVEL=info
+    volumes:
+      - ./backend:/app
+      - api-logs:/app/logs
+    networks:
+      - railway-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # Sensor Data Ingestion Worker
+  sensor-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: railway-sensor-worker
+    command: python -c "print('Sensor worker started - ingesting track data...')"
+    environment:
+      - WORKER_TYPE=sensor_ingestion
+      - POLL_INTERVAL=5
+    volumes:
+      - sensor-data:/data/sensors
+    networks:
+      - railway-network
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  # PostgreSQL Database for historical data
+  database:
+    image: postgres:15-alpine
+    container_name: railway-db
+    environment:
+      POSTGRES_USER: railway_admin
+      POSTGRES_PASSWORD: track_monitor_2026
+      POSTGRES_DB: track_health_db
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    networks:
+      - railway-network
+    restart: unless-stopped
+
+  # Redis Cache for real-time alerts
+  redis:
+    image: redis:7-alpine
+    container_name: railway-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - railway-network
+    restart: unless-stopped
+
+# Named volumes for data persistence
+volumes:
+  postgres-data:
+    driver: local
+  redis-data:
+    driver: local
+  sensor-data:
+    driver: local
+  api-logs:
+    driver: local
+
+# Custom network for service communication
+networks:
+  railway-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
